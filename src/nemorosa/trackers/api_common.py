@@ -98,6 +98,14 @@ class GazelleBase(ABC):
     _api_action_key: str = "action"
     _auth_action: str = "index"
 
+    # Errors that mean that the site does not have the torrent.
+    _not_found_errors: tuple[str, ...] = (
+        "bad parameters",
+        "bad hash parameter",
+        "bad id parameter",
+        "torrent not found",
+    )
+
     # A longer wait means a quota rather than a burst, so give up instead.
     _max_rate_limit_wait: float = 60.0
     _request_attempts: int = 3
@@ -331,7 +339,7 @@ class GazelleBase(ABC):
                 )
             else:
                 error = response.get(self.spec.error_key, "unknown error")
-                if error in ("bad parameters", "bad hash parameter"):
+                if error in self._not_found_errors:
                     logger.debug("No torrent found matching hash '%s'", torrent_hash)
                     return None
                 else:

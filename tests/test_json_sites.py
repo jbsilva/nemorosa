@@ -95,6 +95,16 @@ class TestSearch:
         assert result.torrent_id is None
         assert result.search_success is False
 
+    @every_json_site
+    @pytest.mark.parametrize(
+        "error", ["bad parameters", "bad hash parameter", "bad id parameter"]
+    )
+    async def test_unknown_hash_is_a_miss(
+        self, api: GazelleJSONAPI, error: str
+    ) -> None:
+        answer(api, failure(400, error))
+        assert await api.search_torrent_by_hash("0" * 40) is None
+
 
 @every_json_site
 class TestRateLimit:

@@ -48,6 +48,9 @@ class TorrentSearcher:
 
         Returns:
             Torrent ID and matched torrent if found, (None, None) otherwise.
+
+        Raises:
+            Exception: The last failed lookup, if no other one found a match.
         """
         torrent_copy = Torrent.copy(torrent_object)
         target_source_flag = api.spec.source_flag
@@ -61,6 +64,7 @@ class TorrentSearcher:
             None,
         ]
 
+        failure = None
         for flag in source_flags:
             try:
                 torrent_copy.source = flag
@@ -75,7 +79,11 @@ class TorrentSearcher:
                     return result.torrent_id, torrent_copy
             except Exception as e:
                 logger.debug("Hash search failed for source %r: %s", flag, e)
+                failure = e
 
+        # The torrent may be there under the hash that got no answer.
+        if failure is not None:
+            raise failure
         return None, None
 
     async def _search_with_fallback(
@@ -478,6 +486,8 @@ class TorrentSearcher:
                     api=api,
                 )
                 hash_match = False
+                # A match is a result, even after a failed hash search.
+                search_success = search_success or tid is not None
             except Exception as e:
                 logger.error("Filename search failed: %s", e)
                 search_success = False
