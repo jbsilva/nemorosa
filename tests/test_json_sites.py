@@ -5,7 +5,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from aiohttp import ClientPayloadError, ServerDisconnectedError
+from aiohttp import (
+    ClientPayloadError,
+    InvalidURL,
+    ServerDisconnectedError,
+    TooManyRedirects,
+)
 
 from nemorosa.core.searcher import TorrentSearcher
 from nemorosa.trackers import (
@@ -73,7 +78,9 @@ async def api(monkeypatch: pytest.MonkeyPatch, server: str):
     await instance.close()
 
 
-def answer(api: GazelleJSONAPI, *responses: FakeResponse | Exception) -> None:
+def answer(
+    api: GazelleJSONAPI | GazelleGamesNet, *responses: FakeResponse | Exception
+) -> None:
     api.client.get.side_effect = responses  # type: ignore[attr-defined]
 
 
@@ -164,6 +171,29 @@ class TestConnectionFailure:
         with pytest.raises(RequestException, match="TimeoutError"):
             await api.search_torrent_by_filename("a.flac")
         assert api.client.get.call_count == 3  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("server", ["https://gazellegames.net"])
+class TestKeysStayOutOfErrors:
+    """Errors are logged, and a download link holds the authkey and passkey."""
+
+    @pytest.mark.parametrize("kind", ["timeout", "redirects", "invalid"])
+    async def test_download_error(self, api: GazelleGamesNet, kind: str) -> None:
+        api.authkey, api.passkey = "AUTHKEY", "PASSKEY"
+        url = api.get_torrent_link(1)
+        request = MagicMock(real_url=url)
+        error = {
+            "timeout": TimeoutError(f"Connection timeout to host {url}"),
+            "redirects": TooManyRedirects(request, ()),
+            "invalid": InvalidURL(url),
+        }[kind]
+        assert "PASSKEY" in str(error)
+        answer(api, error, error, error)
+
+        with pytest.raises(Exception, match=type(error).__name__) as caught:
+            await api.download_torrent(1)
+
+        assert "KEY" not in str(caught.value)
 
 
 @pytest.fixture
