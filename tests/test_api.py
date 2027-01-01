@@ -393,6 +393,21 @@ class TestLegacyGazelleLogin:
         assert api.passkey == "p"
 
 
+class TestLibble:
+    """Tests for Libble's results page layout."""
+
+    async def test_size_column(self) -> None:
+        """The size is read, not the snatch count beside it."""
+        api = get_api_instance("https://libble.me")
+        try:
+            assert isinstance(api, GazelleParser)
+            results = api.parse_search_results(LIBBLE_ROWS)
+        finally:
+            await api.close()
+
+        assert [(r.torrent_id, r.size) for r in results] == [(99550, 252402728)]
+
+
 class TestSessionInjection:
     """Tests for session parameter injection in API constructors."""
 
