@@ -557,6 +557,10 @@ class QBittorrentClient(TorrentClient):
             result = await asyncify(self.client.torrents_add)(
                 torrent_files=torrent_data,
                 save_path=download_dir if not use_auto_tmm else None,
+                # The data is at save_path already. Without this, a match whose
+                # files have other names there starts in the folder for
+                # incomplete torrents, if the client has one.
+                use_download_path=None if use_auto_tmm else False,
                 is_paused=True,
                 category=category,
                 tags=tags,

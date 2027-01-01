@@ -1,6 +1,6 @@
 """Tests for QBittorrentClient."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
 import pytest
@@ -179,3 +179,29 @@ class TestSync:
 
         assert await client.get_existing_trackers("Album", TARGETS) == {"flacsfor.me"}
         assert client._snapshot.rid == 1
+
+
+class TestAddTorrent:
+    """Tests for what QBittorrentClient sends when it adds a torrent."""
+
+    @pytest.mark.parametrize(("auto_tmm", "expected"), [(False, False), (True, None)])
+    async def test_stays_out_of_the_incomplete_folder(
+        self, auto_tmm: bool, expected: bool | None
+    ) -> None:
+        """Should keep a match at save_path, and let auto TMM decide for itself."""
+        client = make_client()
+        client.downloader_config = MagicMock(use_unified_labels=True, label="n")
+        client.client.torrents_add.return_value = "Ok."
+        client._get_local_torrent_info = AsyncMock(return_value=("", auto_tmm))
+        client._calculate_category_and_tags = MagicMock(return_value=("n", None))
+        client.downloader_config.duplicate_categories = False
+
+        with (
+            patch("nemorosa.clients.qbittorrent.config") as mock_config,
+            patch("nemorosa.clients.qbittorrent.Torrent"),
+        ):
+            mock_config.cfg.linking.enable_linking = False
+            await client._add_torrent(b"", "/music", False, "local")
+
+        sent = client.client.torrents_add.call_args.kwargs
+        assert sent["use_download_path"] is expected
