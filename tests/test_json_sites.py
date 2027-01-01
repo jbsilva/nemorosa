@@ -1,6 +1,7 @@
-"""Unit tests for the errors of every JSON site."""
+"""Unit tests for the errors and rate limits of every JSON site."""
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,10 +10,19 @@ from nemorosa.core.searcher import TorrentSearcher
 from nemorosa.trackers import (
     GazelleGamesNet,
     GazelleJSONAPI,
+    RequestException,
+    api_common,
     get_api_instance,
 )
+from nemorosa.trackers.api_common import RateLimitedException
 
 pytestmark = pytest.mark.anyio
+
+BROWSE = {
+    "results": [
+        {"groupName": "Gira", "torrents": [{"torrentId": 99550, "size": 252404618}]}
+    ]
+}
 
 
 class FakeResponse:
@@ -35,6 +45,11 @@ class FakeResponse:
         return None
 
 
+def ok(response: Any) -> FakeResponse:
+    body = {"status": "success", "response": response}
+    return FakeResponse(200, json.dumps(body).encode(), {})
+
+
 def failure(status: int, error: str, **headers: str) -> FakeResponse:
     body = {"status": "failure", "error": error}
     headers = {k.replace("_", "-"): v for k, v in headers.items()}
@@ -42,6 +57,7 @@ def failure(status: int, error: str, **headers: str) -> FakeResponse:
 
 
 JSON_SITES = ["https://redacted.sh", "https://orpheus.network"]
+every_json_site = pytest.mark.parametrize("server", JSON_SITES)
 
 
 @pytest.fixture
@@ -51,6 +67,7 @@ async def api(monkeypatch: pytest.MonkeyPatch, server: str):
     assert isinstance(instance, GazelleJSONAPI | GazelleGamesNet)
     monkeypatch.setattr(instance, "_rate_limiter", AsyncMock())
     monkeypatch.setattr(instance.client, "get", MagicMock())
+    monkeypatch.setattr(api_common.anyio, "sleep", AsyncMock())
     yield instance
     await instance.close()
 
@@ -77,6 +94,32 @@ class TestSearch:
         result = await TorrentSearcher().search_torrent_match(sample_details, api, None)
         assert result.torrent_id is None
         assert result.search_success is False
+
+
+@every_json_site
+class TestRateLimit:
+    """Retry-After is honoured, within reason."""
+
+    async def test_waits_then_retries(self, api: GazelleJSONAPI) -> None:
+        limited = failure(429, "Rate limit exceeded", Retry_After="7")
+        answer(api, limited, ok(BROWSE))
+        assert len(await api.search_torrent_by_filename("a.flac")) == 1
+        api_common.anyio.sleep.assert_awaited_once_with(7.0)  # type: ignore[attr-defined]
+
+    @pytest.mark.parametrize("headers", [{}, {"Retry_After": "3600"}])
+    async def test_gives_up_on_a_quota(
+        self, api: GazelleJSONAPI, headers: dict[str, str]
+    ) -> None:
+        answer(api, failure(429, "limit reached", **headers))
+        with pytest.raises(RateLimitedException):
+            await api.search_torrent_by_filename("a.flac")
+        api_common.anyio.sleep.assert_not_awaited()  # type: ignore[attr-defined]
+
+    async def test_stops_retrying(self, api: GazelleJSONAPI) -> None:
+        answer(api, *[failure(429, "slow down", Retry_After="1") for _ in range(9)])
+        with pytest.raises(RequestException):
+            await api.search_torrent_by_filename("a.flac")
+        assert api.client.get.call_count == 3  # type: ignore[attr-defined]
 
 
 @pytest.fixture
