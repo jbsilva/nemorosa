@@ -321,9 +321,10 @@ def generate_rename_map(fdict_local, fdict_torrent):
             local_names = size_map_local[remote_filesize]
 
             if len(local_names) == 1:
-                # Unique match: directly establish mapping
-                local_name = local_names[0]
-                rename_map[remote_filename] = local_name
+                # Unique match: directly establish mapping. Another file of the
+                # same size cannot have it too, or the client refuses the rename.
+                rename_map[remote_filename] = local_names[0]
+                del size_map_local[remote_filesize]
 
             elif len(local_names) > 1:
                 # Multiple files with same size: use pattern-based filename matching
