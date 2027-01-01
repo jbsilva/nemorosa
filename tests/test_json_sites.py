@@ -64,7 +64,11 @@ def failure(status: int, error: str, **headers: str) -> FakeResponse:
     return FakeResponse(status, json.dumps(body).encode(), headers)
 
 
-JSON_SITES = ["https://redacted.sh", "https://orpheus.network"]
+JSON_SITES = [
+    "https://redacted.sh",
+    "https://orpheus.network",
+    "https://libble.me",
+]
 every_json_site = pytest.mark.parametrize("server", JSON_SITES)
 
 
@@ -110,7 +114,13 @@ class TestSearch:
 
     @every_json_site
     @pytest.mark.parametrize(
-        "error", ["bad parameters", "bad hash parameter", "bad id parameter"]
+        "error",
+        [
+            "bad parameters",
+            "bad hash parameter",
+            "bad id parameter",
+            "torrent not found",
+        ],
     )
     async def test_unknown_hash_is_a_miss(
         self, api: GazelleJSONAPI, error: str
