@@ -1,5 +1,7 @@
 """Tests for QBittorrentClient."""
 
+from pathlib import PurePath
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
@@ -205,3 +207,143 @@ class TestAddTorrent:
 
         sent = client.client.torrents_add.call_args.kwargs
         assert sent["use_download_path"] is expected
+
+
+class TestProcessRenameMap:
+    """Tests for the renames that QBittorrentClient asks for."""
+
+    @pytest.mark.parametrize(
+        ("held", "torrent_paths", "rename_map", "expected"),
+        [
+            pytest.param(
+                ["Album/01.flac"],
+                ["01.flac"],
+                {"01.flac": "1.flac"},
+                {"Album/01.flac": "Album/1.flac"},
+                id="other file name",
+            ),
+            pytest.param(
+                ["Album/01 x.flac"],
+                ["01 \u200ex.flac"],
+                {"01 \u200ex.flac": "01 x.flac"},
+                {},
+                id="character dropped by the client",
+            ),
+            pytest.param(
+                ["Album/01 x.flac"],
+                ["01 \u200ex.flac"],
+                {"01 \u200ex.flac": "1.flac"},
+                {"Album/01 x.flac": "Album/1.flac"},
+                id="character dropped and another name",
+            ),
+            pytest.param(
+                ["Theirs/CD1/01.flac", "Theirs/a.jpg"],
+                ["CD1/01.flac", "\u200ea.jpg"],
+                {},
+                {
+                    "Theirs/CD1/01.flac": "Album/CD1/01.flac",
+                    "Theirs/a.jpg": "Album/a.jpg",
+                },
+                id="folder rename refused",
+            ),
+            pytest.param(
+                ["CD1/01.flac"],
+                ["CD1/01.flac"],
+                {},
+                {"CD1/01.flac": "Album/CD1/01.flac"},
+                id="client leaves out the root folder",
+            ),
+            pytest.param(
+                ["Album/01.flac"],
+                ["01.flac"],
+                {"01.flac": "../Folder/01.flac"},
+                {"Album/01.flac": "Folder/01.flac"},
+                id="local folder is not called like the local torrent",
+            ),
+            pytest.param(
+                ["song.flac"],
+                [""],
+                {"": "01.flac"},
+                {"song.flac": "Album/01.flac"},
+                id="single file onto one in a folder",
+            ),
+            pytest.param(
+                ["song.flac"],
+                [""],
+                {"": "."},
+                {"song.flac": "Album"},
+                id="single files",
+            ),
+            pytest.param(["song.flac"], [""], {}, {}, id="single file without a match"),
+            pytest.param(
+                ["Album/01.flac"],
+                ["01.flac", ".pad/10"],
+                {"01.flac": "1.flac"},
+                {"Album/01.flac": "Album/1.flac"},
+                id="padding files left out",
+            ),
+        ],
+    )
+    async def test_starts_from_the_names_the_client_has(
+        self,
+        held: list[str],
+        torrent_paths: list[str],
+        rename_map: dict[str, str],
+        expected: dict[str, str],
+    ) -> None:
+        """Should never ask for a file by a name that the client does not know."""
+        client = make_client()
+        client.client.torrents_files.return_value = [
+            SimpleNamespace(name=name) for name in held
+        ]
+
+        renames = await client._process_rename_map(
+            "hash", "Album", rename_map, torrent_paths
+        )
+
+        assert renames == expected
+
+    async def test_refuses_a_folder_over_a_file(self) -> None:
+        """Should not add it at all, because the check would never end."""
+        client = make_client()
+        client._add_torrent = AsyncMock()
+        torrent = MagicMock(files=[PurePath("Album/01.flac")])
+        torrent.name = "Album"
+
+        with patch("nemorosa.clients.client_common.config") as mock_config:
+            mock_config.cfg.linking.enable_linking = False
+            result = await client.inject_torrent(
+                torrent, "/music", "song.flac", {"01.flac": "."}, False
+            )
+
+        assert result == (False, False)
+        client._add_torrent.assert_not_awaited()
+
+    async def test_rechecks_what_an_earlier_attempt_renamed(self) -> None:
+        """Should not skip the check when a retry finds nothing left to rename."""
+        client = make_client()
+        client.client.torrents_files.side_effect = [
+            [SimpleNamespace(name="Album/01.flac")],
+            [SimpleNamespace(name="Album/1.flac")],
+        ]
+        client.client.torrents_recheck.side_effect = [conflict(), None]
+
+        with (
+            patch("nemorosa.clients.client_common.config") as mock_config,
+            patch("anyio.sleep", AsyncMock()),
+            patch("asyncio.sleep", AsyncMock()),
+        ):
+            mock_config.cfg.linking.enable_linking = False
+            checked = await client._perform_torrent_rename_and_verify(
+                torrent_hash="hash",
+                current_name="Album",
+                local_torrent_name="Album",
+                rename_map={"01.flac": "1.flac"},
+                torrent_paths=["01.flac"],
+                name_differs=False,
+                hash_match=True,
+            )
+
+        assert checked is True
+        client.client.torrents_rename_file.assert_called_once()
+        assert client.client.torrents_recheck.call_count == 2

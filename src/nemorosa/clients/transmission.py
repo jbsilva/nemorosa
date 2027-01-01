@@ -384,7 +384,11 @@ class TransmissionClient(TorrentClient):
         await asyncify(self.client.verify_torrent)(torrent_hash)
 
     async def _process_rename_map(
-        self, torrent_hash: str, base_path: str, rename_map: dict
+        self,
+        torrent_hash: str,
+        base_path: str,
+        rename_map: dict,
+        torrent_paths: list[str],
     ) -> dict:
         """Process rename mapping to adapt to Transmission.
 
@@ -392,6 +396,7 @@ class TransmissionClient(TorrentClient):
             torrent_hash (str): Torrent hash.
             base_path (str): Base path for files.
             rename_map (dict): Original rename mapping.
+            torrent_paths (list[str]): Not used here.
 
         Returns:
             dict: Processed rename mapping for Transmission.

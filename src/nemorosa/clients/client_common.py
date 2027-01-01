@@ -317,7 +317,11 @@ class TorrentClient(ABC):
 
     @abstractmethod
     async def _process_rename_map(
-        self, torrent_hash: str, base_path: str, rename_map: dict
+        self,
+        torrent_hash: str,
+        base_path: str,
+        rename_map: dict,
+        torrent_paths: list[str],
     ) -> dict:
         """Process rename mapping to adapt to specific torrent client.
 
@@ -325,6 +329,8 @@ class TorrentClient(ABC):
             torrent_hash (str): Torrent hash.
             base_path (str): Base path for files.
             rename_map (dict): Original rename mapping.
+            torrent_paths (list[str]): Path of each file in the torrent, without
+                the root folder, in its order.
 
         Returns:
             dict: Processed rename mapping.
@@ -966,6 +972,20 @@ class TorrentClient(ABC):
         current_name = str(torrent_object.name)
         name_differs = current_name != local_torrent_name
         torrent_url = torrent_object.comment or ""
+        torrent_paths = ["/".join(file.parts[1:]) for file in torrent_object.files]
+
+        if (
+            not config.cfg.linking.enable_linking
+            and torrent_paths != [""]
+            and "." in rename_map.values()
+        ):
+            # Its folder would take the name of the local file. A check of a path
+            # below a file never ends, so do not even add it.
+            logger.error(
+                "Cannot inject a torrent with a folder over the single file %s",
+                local_torrent_name,
+            )
+            return False, False
 
         if self.supports_final_directory:
             # rTorrent supports specifying final directory level when adding
@@ -1014,6 +1034,7 @@ class TorrentClient(ABC):
                 current_name=current_name,
                 local_torrent_name=local_torrent_name,
                 rename_map=rename_map,
+                torrent_paths=torrent_paths,
                 name_differs=name_differs,
                 hash_match=hash_match,
             )
@@ -1044,6 +1065,7 @@ class TorrentClient(ABC):
         current_name: str,
         local_torrent_name: str,
         rename_map: dict[str, str],
+        torrent_paths: list[str],
         name_differs: bool,
         hash_match: bool,
     ) -> bool:
@@ -1057,6 +1079,7 @@ class TorrentClient(ABC):
             current_name: Current name of the torrent.
             local_torrent_name: Target name for the torrent.
             rename_map: File rename mapping.
+            torrent_paths: Path of each file in the torrent, in its order.
             name_differs: Whether the torrent name differs from local name.
             hash_match: Whether this is a hash match.
 
@@ -1066,6 +1089,9 @@ class TorrentClient(ABC):
         Raises:
             Exception: If all retry attempts fail.
         """
+        # A retry may find every file renamed by the attempt before it.
+        files_differ = bool(rename_map)
+
         # Rename entire torrent
         if current_name != local_torrent_name:
             await self._rename_torrent(torrent_hash, current_name, local_torrent_name)
@@ -1079,6 +1105,7 @@ class TorrentClient(ABC):
                 torrent_hash=torrent_hash,
                 base_path=local_torrent_name,
                 rename_map=rename_map,
+                torrent_paths=torrent_paths,
             )
 
             # Rename files
@@ -1099,6 +1126,7 @@ class TorrentClient(ABC):
         # clients without fast resume)
         should_verify = (
             name_differs
+            or files_differ
             or bool(rename_map)
             or (not hash_match and not self.supports_fast_resume)
         )

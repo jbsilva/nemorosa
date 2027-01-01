@@ -838,7 +838,6 @@ class NemorosaCore:
                 torrent_name,
                 torrent_link,
                 matched_torrent,
-                fdict_torrent,
             )
 
         except Exception as e:
@@ -860,7 +859,6 @@ class NemorosaCore:
         torrent_name: str,
         torrent_link: str,
         matched_torrent: ClientTorrentInfo,
-        fdict_torrent: dict[str, int],
     ) -> ProcessResponse:
         """Download and inject a reverse announce torrent.
 
@@ -871,7 +869,6 @@ class NemorosaCore:
             torrent_name: Name of the torrent for logging.
             torrent_link: Torrent link URL.
             matched_torrent: Matched local torrent information.
-            fdict_torrent: File dictionary from the incoming torrent.
 
         Returns:
             Processing result with status and details.
@@ -885,12 +882,14 @@ class NemorosaCore:
                 message=f"Failed to download torrent data: {str(e)}",
             )
 
-        rename_map = generate_rename_map(matched_torrent.fdict, fdict_torrent)
+        # The site can show a name in another way than the torrent holds it.
+        torrent_fdict = {"/".join(f.parts[1:]): f.size for f in torrent_object.files}
+        rename_map = generate_rename_map(matched_torrent.fdict, torrent_fdict)
 
         final_download_dir = await self.injector.prepare_linked_download_dir(
             torrent_object,
             matched_torrent.fdict,
-            fdict_torrent,
+            torrent_fdict,
             matched_torrent.download_dir,
             matched_torrent.name,
             torrent_api.link_dir,

@@ -1,14 +1,15 @@
 """Unit tests for NemorosaCore orchestration logic."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from torf import Torrent
 
 from nemorosa.clients import TorrentConflictError
-from nemorosa.clients.client_common import ClientTorrentInfo
+from nemorosa.clients.client_common import ClientTorrentFile, ClientTorrentInfo
 from nemorosa.core.injector import TorrentInjector
-from nemorosa.core.models import SearchMatchResult
+from nemorosa.core.models import ProcessStatus, SearchMatchResult
 from nemorosa.core.processor import NemorosaCore
 from nemorosa.core.searcher import TorrentSearcher
 from nemorosa.db import NemorosaDatabase, ScanResult
@@ -306,3 +307,37 @@ class TestRetryUndownloaded:
 
         assert sites["libble.me"].download_torrent.await_count == 3
         assert sites["redacted.sh"].download_torrent.await_count == 1
+
+
+class TestInjectReverseAnnounce:
+    """Tests for NemorosaCore._inject_reverse_announce."""
+
+    async def test_renames_by_the_names_in_the_torrent(
+        self,
+        core: NemorosaCore,
+        mock_torrent_client: MagicMock,
+        mock_api: MagicMock,
+        tmp_path: Path,
+    ) -> None:
+        """Should use the key of the torrent, which is empty for a single file."""
+        song = tmp_path / "song.flac"
+        song.write_bytes(b"x" * 100)
+        torrent = Torrent(path=song, trackers=["https://flacsfor.me/announce"])
+        torrent.generate()
+        mock_api.download_torrent.return_value = torrent
+        mock_torrent_client.inject_torrent.return_value = (True, True)
+        mock_torrent_client.track_verification = AsyncMock()
+        local = ClientTorrentInfo(
+            hash="a",
+            name="Album",
+            files=[ClientTorrentFile(name="Album/01.flac", size=100, progress=1.0)],
+            download_dir="/music",
+        )
+
+        result = await core._inject_reverse_announce(
+            mock_torrent_client, mock_api, "1", "song.flac", "link", local
+        )
+
+        assert result.status is ProcessStatus.SUCCESS
+        rename_map = mock_torrent_client.inject_torrent.call_args.args[3]
+        assert rename_map == {"": "01.flac"}

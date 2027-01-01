@@ -689,24 +689,53 @@ class QBittorrentClient(TorrentClient):
         await asyncify(self.client.torrents_recheck)(torrent_hashes=torrent_hash)
 
     async def _process_rename_map(
-        self, torrent_hash: str, base_path: str, rename_map: dict
+        self,
+        torrent_hash: str,
+        base_path: str,
+        rename_map: dict,
+        torrent_paths: list[str],
     ) -> dict:
         """Process rename mapping to adapt to qBittorrent.
 
-        qBittorrent needs to prepend the root directory.
+        A rename has to name the file as qBittorrent knows it. That can differ
+        from the torrent: libtorrent drops or replaces some characters, which
+        ones depends on its version, and a folder rename can be refused. So ask
+        for the names it has now, and pair them with the torrent by position.
 
         Args:
             torrent_hash (str): Torrent hash.
             base_path (str): Base path for files.
             rename_map (dict): Original rename mapping.
+            torrent_paths (list[str]): Path of each file in the torrent, without
+                the root folder, in its order.
 
         Returns:
-            dict: Processed rename mapping with full paths.
+            dict: The files that need another name, as full paths.
         """
-        return {
-            posixpath.join(base_path, key): posixpath.join(base_path, value)
-            for key, value in rename_map.items()
-        }
+        files = await asyncify(self.client.torrents_files)(torrent_hash=torrent_hash)
+        if len(files) != len(torrent_paths):
+            # It leaves out padding files, and then a position says nothing.
+            return {
+                posixpath.join(base_path, key): posixpath.join(base_path, value)
+                for key, value in rename_map.items()
+            }
+
+        renames = {}
+        for file, torrent_path in zip(files, torrent_paths, strict=True):
+            local_path = rename_map.get(torrent_path)
+            if local_path is None:
+                if not torrent_path:
+                    continue  # a single file, which has no folder to be in
+                # Nothing local matches it, so only its folder has to be right.
+                # The client can be set to leave out the root folder.
+                has_root = file.name.count("/") > torrent_path.count("/")
+                local_path = file.name.partition("/")[2] if has_root else file.name
+            # A local path can start with "../", when the folder of the local
+            # torrent has another name than the torrent.
+            wanted = posixpath.normpath(posixpath.join(base_path, local_path))
+            if wanted != file.name:
+                renames[file.name] = wanted
+        return renames
 
     async def _get_torrent_data(self, torrent_hash: str) -> bytes | None:
         """Get torrent data from qBittorrent.
