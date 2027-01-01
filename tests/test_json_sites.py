@@ -107,6 +107,20 @@ class TestSearch:
 
 
 @every_json_site
+class TestFileList:
+    """An empty file list means that the torrent is gone, not an error."""
+
+    async def test_deleted_torrent_has_no_files(self, api: GazelleJSONAPI) -> None:
+        answer(api, failure(400, "bad id parameter"))
+        assert await api.get_torrent_fdict(1) == {}
+
+    async def test_refused_lookup_raises(self, api: GazelleJSONAPI) -> None:
+        answer(api, failure(503, "unavailable"))
+        with pytest.raises(RequestException, match="unavailable"):
+            await api.get_torrent_fdict(1)
+
+
+@every_json_site
 class TestRateLimit:
     """Retry-After is honoured, within reason."""
 

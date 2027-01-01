@@ -334,7 +334,11 @@ class TorrentSearcher:
 
         Returns:
             Torrent ID if found, None otherwise.
+
+        Raises:
+            Exception: The last failed check, if no other torrent matched.
         """
+        failure = None
         for t_index, t in enumerate(torrents, 1):
             logger.debug(
                 "Checking torrent #%s/%s: ID %s",
@@ -346,12 +350,13 @@ class TorrentSearcher:
             try:
                 resp_files = await api.get_torrent_fdict(t.torrent_id)
             except Exception as e:
-                logger.exception(
+                logger.error(
                     "Failed to get torrent data for ID %s: %s. "
                     "Continuing with next torrent.",
                     t.torrent_id,
                     e,
                 )
+                failure = e
                 continue
 
             result = self._check_file_match(
@@ -360,6 +365,9 @@ class TorrentSearcher:
             if result is not None:
                 return result
 
+        # The one that could not be checked may be the match.
+        if failure is not None:
+            raise failure
         return None
 
     async def _match_by_download_verify(
@@ -390,10 +398,14 @@ class TorrentSearcher:
 
         Returns:
             Torrent ID if found, None otherwise.
+
+        Raises:
+            Exception: The last failed check, if no other torrent matched.
         """
         # Sort by total size similarity — closer to tsize first
         sorted_torrents = sorted(torrents, key=lambda t: abs(t.size - tsize))
 
+        failure = None
         for t_index, t in enumerate(sorted_torrents, 1):
             logger.debug(
                 "Fuzzy checking torrent #%s/%s: ID %s",
@@ -406,12 +418,13 @@ class TorrentSearcher:
             try:
                 approx_files = await api.get_torrent_fdict(t.torrent_id)
             except Exception as e:
-                logger.exception(
+                logger.error(
                     "Failed to get torrent data for ID %s: %s. "
                     "Continuing with next torrent.",
                     t.torrent_id,
                     e,
                 )
+                failure = e
                 continue
 
             approx_size = approx_files.get(check_file)
@@ -434,6 +447,7 @@ class TorrentSearcher:
                     t.torrent_id,
                     e,
                 )
+                failure = e
                 continue
 
             result = self._check_file_match(
@@ -442,6 +456,9 @@ class TorrentSearcher:
             if result is not None:
                 return result
 
+        # The one that could not be checked may be the match.
+        if failure is not None:
+            raise failure
         return None
 
     async def search_torrent_match(
