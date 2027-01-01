@@ -621,6 +621,7 @@ class TorrentClient(ABC):
                 fields=[
                     "hash",
                     "name",
+                    "progress",
                     "total_size",
                     "files",
                     "trackers",
@@ -639,6 +640,13 @@ class TorrentClient(ABC):
 
             # Check if torrent meets basic conditions
             if not self._should_include_torrent(target_torrent):
+                return None
+
+            if target_torrent.progress < 1.0:
+                logger.info(
+                    "Torrent %s is still downloading, not searching for it yet",
+                    target_torrent.name,
+                )
                 return None
 
             # Collect which target trackers this content already exists on
@@ -763,6 +771,15 @@ class TorrentClient(ABC):
                     if target_tracker in tracker_url:
                         content_tracker_mapping[content_name].add(target_tracker)
 
+            # A finished search is never repeated, and the files of a download may
+            # not be in place yet. So it counts for its trackers above, and waits.
+            if torrent.progress < 1.0:
+                logger.debug(
+                    "Torrent %s is still downloading, not used as a source",
+                    content_name,
+                )
+                continue
+
             # Save torrent info (if duplicated, choose better version)
             if content_name not in valid_torrents:
                 valid_torrents[content_name] = torrent
@@ -803,6 +820,7 @@ class TorrentClient(ABC):
                     fields=[
                         "hash",
                         "name",
+                        "progress",
                         "total_size",
                         "files",
                         "trackers",
